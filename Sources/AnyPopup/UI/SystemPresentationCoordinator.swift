@@ -95,6 +95,13 @@ final class PopupUIKitSystemPresentationHost: PopupSystemPresentationHosting {
 
     private(set) var presenter: UIViewController?
 
+    /// Appearance of the window that hosts system presentations (alerts, pickers).
+    /// A bare window follows the device appearance, so it has to be told what the popups use;
+    /// changes reach a presentation that is already on screen.
+    var userInterfaceStyle: UIUserInterfaceStyle = .unspecified {
+        didSet { presentationWindow?.overrideUserInterfaceStyle = userInterfaceStyle }
+    }
+
     init(windowScene: UIWindowScene) {
         self.windowScene = windowScene
     }
@@ -104,6 +111,7 @@ final class PopupUIKitSystemPresentationHost: PopupSystemPresentationHosting {
         let window = UIWindow(windowScene: windowScene)
         window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.alert.rawValue + 1)
         window.backgroundColor = .clear
+        window.overrideUserInterfaceStyle = userInterfaceStyle
 
         let presenter = UIViewController()
         presenter.view.backgroundColor = .clear

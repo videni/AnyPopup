@@ -46,6 +46,11 @@ public final class PopupSceneController {
         let presentationHost = PopupUIKitSystemPresentationHost(windowScene: windowScene)
         systemPresentationHost = presentationHost
         systemPresentationCoordinator = SystemPresentationCoordinator(host: presentationHost)
+        environmentBridge.$colorScheme
+            .sink { [weak presentationHost] colorScheme in
+                presentationHost?.userInterfaceStyle = UIUserInterfaceStyle(colorScheme)
+            }
+            .store(in: &cancellables)
     }
 
     public func start() {
