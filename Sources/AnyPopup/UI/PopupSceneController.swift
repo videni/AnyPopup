@@ -25,6 +25,7 @@ public final class PopupSceneController {
     private var isSystemPresentationActive = false
     private var isWindowUpdateScheduled = false
     private var dismissingPopupIDs: Set<PopupID> = []
+    private var sceneLifecycleObservers: [any NSObjectProtocol] = []
 
     public init(
         windowScene: UIWindowScene,
@@ -57,6 +58,7 @@ public final class PopupSceneController {
         guard !hasStarted else { return }
         hasStarted = true
         PopupStackRegistry.shared.register(popupStack, sceneSessionID: sceneSessionID)
+        observeSceneLifecycle()
         installRootView()
         keyboardObserver.window = window
 
@@ -133,6 +135,7 @@ public final class PopupSceneController {
     public func disconnect() {
         guard hasStarted else { return }
         hasStarted = false
+        removeSceneLifecycleObservers()
         systemPresentationCoordinator.disconnect()
         PopupStackRegistry.shared.unregister(
             sceneSessionID: sceneSessionID,
@@ -216,24 +219,6 @@ open class AnyPopupSceneDelegate: NSObject, UIWindowSceneDelegate {
         window = controller.window
     }
 
-    open func sceneDidBecomeActive(_ scene: UIScene) {
-        guard let windowScene = scene as? UIWindowScene else { return }
-        PopupSceneControllerRegistry.shared.setActiveSceneSessionID(
-            windowScene.session.persistentIdentifier
-        )
-        PopupStackRegistry.shared.setActiveSceneSessionID(
-            windowScene.session.persistentIdentifier
-        )
-    }
-
-    open func sceneWillResignActive(_ scene: UIScene) {
-        guard let windowScene = scene as? UIWindowScene else { return }
-        PopupSceneControllerRegistry.shared.clearActiveSceneSessionID(
-            windowScene.session.persistentIdentifier
-        )
-        PopupStackRegistry.shared.setActiveSceneSessionID(nil)
-    }
-
     open func sceneDidDisconnect(_ scene: UIScene) {
         popupSceneController?.disconnect()
         if let windowScene = scene as? UIWindowScene {
@@ -312,6 +297,55 @@ final class PopupSceneControllerRegistry {
 }
 
 private extension PopupSceneController {
+    /// 用 registerPopups 接入的宿主不会转发 scene 生命周期，控制器自己听通知：
+    /// 活动窗口决定弹窗命令落到哪一份栈上，窗口断开时必须反注册，否则关掉窗口也恢复不了。
+    func observeSceneLifecycle() {
+        guard let windowScene else { return }
+        let center = NotificationCenter.default
+        sceneLifecycleObservers = [
+            center.addObserver(
+                forName: UIScene.didActivateNotification, object: windowScene, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.markSceneActive() }
+            },
+            center.addObserver(
+                forName: UIScene.willDeactivateNotification, object: windowScene, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.markSceneInactive() }
+            },
+            center.addObserver(
+                forName: UIScene.didDisconnectNotification, object: windowScene, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.handleSceneDisconnect() }
+            }
+        ]
+    }
+
+    func removeSceneLifecycleObservers() {
+        for observer in sceneLifecycleObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        sceneLifecycleObservers = []
+    }
+
+    func markSceneActive() {
+        PopupSceneControllerRegistry.shared.setActiveSceneSessionID(sceneSessionID)
+        PopupStackRegistry.shared.setActiveSceneSessionID(sceneSessionID)
+    }
+
+    func markSceneInactive() {
+        PopupSceneControllerRegistry.shared.clearActiveSceneSessionID(sceneSessionID)
+        PopupStackRegistry.shared.clearActiveSceneSessionID(sceneSessionID)
+    }
+
+    func handleSceneDisconnect() {
+        disconnect()
+        PopupSceneControllerRegistry.shared.remove(
+            sceneSessionID: sceneSessionID,
+            popupStackID: popupStackID
+        )
+    }
+
     func updateVisualContent(popups: [AnyPopup], snapshots: [PopupDismissalSnapshot]) {
         let shouldEndEditing = snapshots.contains {
             !dismissingPopupIDs.contains($0.id) && $0.popup.dismissKeyboardOnDismissal

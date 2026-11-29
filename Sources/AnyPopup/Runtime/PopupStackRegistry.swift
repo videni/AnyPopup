@@ -43,6 +43,18 @@ public enum PopupStackResolutionError: Sendable, Equatable {
     case ambiguous(PopupStackID)
 }
 
+extension PopupStackResolutionError {
+    /// 日志用的一句话说明，不把枚举结构暴露给读日志的人。
+    var descriptionForLog: String {
+        switch self {
+        case .missing(let stackID):
+            return "找不到弹窗栈 \(stackID.rawValue)"
+        case .ambiguous(let stackID):
+            return "弹窗栈 \(stackID.rawValue) 有多个窗口候选，且没有活动窗口"
+        }
+    }
+}
+
 @MainActor
 public final class PopupStackRegistry {
     public static let shared = PopupStackRegistry()
@@ -103,6 +115,13 @@ public final class PopupStackRegistry {
 
     public func setActiveSceneSessionID(_ sceneSessionID: String?) {
         activeSceneSessionID = sceneSessionID
+    }
+
+    /// 某个窗口失活。只有活动标记正好是它时才清空：窗口交接时新窗口可能已经先设上标记，
+    /// 无脑清 nil 会让中间那一瞬间变成「多份栈、无活动窗口」，命令被丢掉。
+    public func clearActiveSceneSessionID(_ sceneSessionID: String) {
+        guard activeSceneSessionID == sceneSessionID else { return }
+        activeSceneSessionID = nil
     }
 
     public func stack(
@@ -201,19 +220,33 @@ private extension PopupStackRegistry {
                 lastResolutionError = nil
                 return Entry(key: key, stack: stack)
             }
-            lastResolutionError = .missing(popupStackID)
-            return nil
+            return failedResolution(.missing(popupStackID), candidates: [])
         }
 
         let matches = stacks.compactMap { key, stack -> Entry? in
             key.popupStackID == popupStackID ? Entry(key: key, stack: stack) : nil
         }
         guard matches.count == 1 else {
-            lastResolutionError = matches.isEmpty ? .missing(popupStackID) : .ambiguous(popupStackID)
-            return nil
+            return failedResolution(
+                matches.isEmpty ? .missing(popupStackID) : .ambiguous(popupStackID),
+                candidates: matches.map(\.key.sceneSessionID)
+            )
         }
         lastResolutionError = nil
         return matches[0]
+    }
+
+    /// 解析不到栈时命令会被丢掉，宿主界面看不到任何迹象，所以留下一条能被日志过滤抓到的行，
+    /// 并把原因记在 lastResolutionError 上供宿主和测试断言。这里不做 fatalError 级断言：
+    /// 窗口交接和 App 退到后台都会短暂出现「多份栈、无活动窗口」，那是合法状态。
+    private func failedResolution(
+        _ error: PopupStackResolutionError,
+        candidates: [String]
+    ) -> Entry? {
+        lastResolutionError = error
+        let candidateText = candidates.isEmpty ? "无" : candidates.joined(separator: ", ")
+        print("⚠️ AnyPopup 弹窗栈解析失败：\(error.descriptionForLog)，候选 scene：\(candidateText)")
+        return nil
     }
 
     func applyInsert(_ popup: AnyPopup, to stack: PopupStack, key: Key) -> PopupMutation {
