@@ -178,13 +178,23 @@ private struct PopupSceneAttachment: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> UIView {
-        let view = UIView(frame: .zero)
+        let view = PopupSceneAttachmentView(frame: .zero)
         view.isUserInteractionEnabled = false
         view.backgroundColor = .clear
+        // SwiftUI 可能在视图进窗口前就调完 updateUIView，之后不再更新；
+        // 进窗口的时机由 UIKit 的 didMoveToWindow 兜底触发注册。
+        view.onWindowChange = { [weak view] in
+            guard let view else { return }
+            attach(from: view, coordinator: context.coordinator)
+        }
         return view
     }
 
     func updateUIView(_ view: UIView, context: Context) {
+        attach(from: view, coordinator: context.coordinator)
+    }
+
+    private func attach(from view: UIView, coordinator: Coordinator) {
         guard let sourceWindow = view.window,
             let windowScene = sourceWindow.windowScene else { return }
         let controller = PopupSceneControllerRegistry.shared.controller(
@@ -192,9 +202,9 @@ private struct PopupSceneAttachment: UIViewRepresentable {
             popupStackID: popupStackID,
             defaults: defaults
         )
-        if !context.coordinator.didApplyDefaults {
+        if !coordinator.didApplyDefaults {
             controller.update(defaults: defaults)
-            context.coordinator.didApplyDefaults = true
+            coordinator.didApplyDefaults = true
         }
         controller.start()
         if let keyboardManagerInstaller {
@@ -218,6 +228,16 @@ private struct PopupSceneAttachment: UIViewRepresentable {
         DispatchQueue.main.async { [weak state] in
             state?.anchorContext = anchorContext
         }
+    }
+}
+
+/// 进窗口或换窗口时通知注册逻辑，不依赖 SwiftUI 的更新时机。
+private final class PopupSceneAttachmentView: UIView {
+    var onWindowChange: (() -> Void)?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        onWindowChange?()
     }
 }
 #endif
