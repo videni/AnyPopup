@@ -220,7 +220,10 @@ private extension PopupStackRegistry {
                 lastResolutionError = nil
                 return Entry(key: key, stack: stack)
             }
-            return failedResolution(.missing(popupStackID), candidates: [])
+            // 活动窗口里没有这个栈时不直接判 missing，落到下面按栈 ID 全局唯一匹配。
+            // 每窗口独有的栈（UUID 命名）属于它自己的窗口；iPad 分屏/台前调度多窗口同时
+            // foregroundActive，活动窗口记录未必是用户正在点的那个，只在活动窗口里找会漏。
+            // 共享栈（多窗口同名）仍由下面的唯一/歧义判定处理。
         }
 
         let matches = stacks.compactMap { key, stack -> Entry? in
