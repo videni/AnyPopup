@@ -69,7 +69,12 @@ public final class PopupStackRegistry {
     private var stacks: [Key: PopupStack] = [:]
     private var inlineOwners: [Key: UUID] = [:]
     private var activeSceneSessionID: String?
+    private var explicitSceneSessionID: String?
     private let dismissScheduler: any PopupDismissScheduling
+
+    var preferredSceneSessionID: String? {
+        explicitSceneSessionID ?? activeSceneSessionID
+    }
 
     init(dismissScheduler: any PopupDismissScheduling = DefaultPopupDismissScheduler()) {
         self.dismissScheduler = dismissScheduler
@@ -107,21 +112,32 @@ public final class PopupStackRegistry {
             _ = applyRemoval(removed.removeAll())
             removed.dismissalCoordinator.cancelAll()
         }
-        if activeSceneSessionID == sceneSessionID,
-            !stacks.keys.contains(where: { $0.sceneSessionID == sceneSessionID }) {
-            activeSceneSessionID = nil
+        if !stacks.keys.contains(where: { $0.sceneSessionID == sceneSessionID }) {
+            clearActiveSceneSessionID(sceneSessionID)
         }
     }
 
+    /// 指定系统投递等操作的目标窗口。下一次窗口内操作会接管；传 nil 清空当前目标。
     public func setActiveSceneSessionID(_ sceneSessionID: String?) {
+        explicitSceneSessionID = sceneSessionID
+        if sceneSessionID == nil { activeSceneSessionID = nil }
+    }
+
+    func sceneDidActivate(_ sceneSessionID: String) {
+        activeSceneSessionID = sceneSessionID
+    }
+
+    func sceneDidReceiveInteraction(_ sceneSessionID: String) {
+        guard stacks.keys.contains(where: { $0.sceneSessionID == sceneSessionID }) else { return }
+        explicitSceneSessionID = nil
         activeSceneSessionID = sceneSessionID
     }
 
     /// 某个窗口失活。只有活动标记正好是它时才清空：窗口交接时新窗口可能已经先设上标记，
     /// 无脑清 nil 会让中间那一瞬间变成「多份栈、无活动窗口」，命令被丢掉。
     public func clearActiveSceneSessionID(_ sceneSessionID: String) {
-        guard activeSceneSessionID == sceneSessionID else { return }
-        activeSceneSessionID = nil
+        if activeSceneSessionID == sceneSessionID { activeSceneSessionID = nil }
+        if explicitSceneSessionID == sceneSessionID { explicitSceneSessionID = nil }
     }
 
     public func stack(
@@ -178,19 +194,21 @@ extension PopupStackRegistry {
 
     @discardableResult
     func removeLast(popupStackID: PopupStackID) -> PopupMutation {
-        guard let stack = resolve(popupStackID)?.stack else { return .none }
+        guard let stack = resolve(popupStackID, containing: { _ in true })?.stack else { return .none }
         return applyRemoval(stack.removeLast())
     }
 
     @discardableResult
     func removePopupAndAbove(customID: String, popupStackID: PopupStackID) -> PopupMutation {
-        guard let stack = resolve(popupStackID)?.stack else { return .none }
+        guard let stack = resolve(popupStackID, containing: { $0.customID == customID })?.stack else { return .none }
         return applyRemoval(stack.removePopupAndAbove(customID: customID))
     }
 
     @discardableResult
     func removePopupAndAbove(popupTypeName: String, popupStackID: PopupStackID) -> PopupMutation {
-        guard let stack = resolve(popupStackID)?.stack else { return .none }
+        guard let stack = resolve(popupStackID, containing: { $0.popupTypeName == popupTypeName })?.stack else {
+            return .none
+        }
         return applyRemoval(stack.removePopupAndAbove(popupTypeName: popupTypeName))
     }
 
@@ -210,25 +228,36 @@ private extension PopupStackRegistry {
         let stack: PopupStack
     }
 
-    func resolve(_ popupStackID: PopupStackID) -> Entry? {
-        if let activeSceneSessionID {
+    func resolve(_ popupStackID: PopupStackID, containing popup: ((AnyPopup) -> Bool)? = nil) -> Entry? {
+        let preferred = preferredSceneSessionID.flatMap { sceneSessionID -> Entry? in
             let key = Key(
-                sceneSessionID: activeSceneSessionID,
+                sceneSessionID: sceneSessionID,
                 popupStackID: popupStackID
             )
-            if let stack = stacks[key] {
-                lastResolutionError = nil
-                return Entry(key: key, stack: stack)
-            }
-            // 活动窗口里没有这个栈时不直接判 missing，落到下面按栈 ID 全局唯一匹配。
-            // 每窗口独有的栈（UUID 命名）属于它自己的窗口；iPad 分屏/台前调度多窗口同时
-            // foregroundActive，活动窗口记录未必是用户正在点的那个，只在活动窗口里找会漏。
-            // 共享栈（多窗口同名）仍由下面的唯一/歧义判定处理。
+            return stacks[key].map { Entry(key: key, stack: $0) }
+        }
+        if let preferred, popup.map({ preferred.stack.popups.contains(where: $0) }) ?? true {
+            lastResolutionError = nil
+            return preferred
         }
 
+        // 当前窗口没有该栈时，仍可按栈 ID 找到每窗口独有的栈。
         let matches = stacks.compactMap { key, stack -> Entry? in
             key.popupStackID == popupStackID ? Entry(key: key, stack: stack) : nil
         }
+        if let popup {
+            let owners = matches.filter { $0.stack.popups.contains(where: popup) }
+            // 换窗后仍可关掉原窗口里的弹窗。多个窗口都匹配时不能随便挑。
+            if !owners.isEmpty { return resolveUnique(owners, popupStackID: popupStackID) }
+        }
+        if let preferred {
+            lastResolutionError = nil
+            return preferred
+        }
+        return resolveUnique(matches, popupStackID: popupStackID)
+    }
+
+    func resolveUnique(_ matches: [Entry], popupStackID: PopupStackID) -> Entry? {
         guard matches.count == 1 else {
             return failedResolution(
                 matches.isEmpty ? .missing(popupStackID) : .ambiguous(popupStackID),

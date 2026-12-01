@@ -109,15 +109,20 @@ final class PopupCommandTests: XCTestCase {
         XCTAssertEqual(secondStack.popups.map(\.id), [popup.id])
 
         registry.setActiveSceneSessionID("missing-scene")
-        let missingMutation = registry.insert(
-            AnyPopup(CommandContainerPopup().setCustomID("other")),
+        let otherPopup = AnyPopup(CommandContainerPopup().setCustomID("other"))
+        let ambiguousFallback = registry.insert(
+            otherPopup,
             popupStackID: stackID
         )
 
-        XCTAssertNil(missingMutation.inserted)
-        XCTAssertEqual(registry.lastResolutionError, .missing(stackID))
+        XCTAssertNil(ambiguousFallback.inserted)
+        XCTAssertEqual(registry.lastResolutionError, .ambiguous(stackID))
         XCTAssertTrue(firstStack.popups.isEmpty)
         XCTAssertEqual(secondStack.popups.map(\.id), [popup.id])
+
+        registry.unregister(sceneSessionID: "S1", popupStackID: stackID)
+        XCTAssertEqual(registry.insert(otherPopup, popupStackID: stackID).inserted?.id, otherPopup.id)
+        XCTAssertNil(registry.lastResolutionError)
     }
 }
 

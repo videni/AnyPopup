@@ -86,6 +86,80 @@ final class PopupSceneResolutionTests: XCTestCase {
         XCTAssertNil(PopupStackRegistry.shared.lastResolutionError)
     }
 
+    func testSharedStackFollowsInteractionBetweenActiveScenes() async {
+        let registry = PopupStackRegistry()
+        let stackA = PopupStack(id: .shared)
+        let stackB = PopupStack(id: .shared)
+        registry.register(stackA, sceneSessionID: "a")
+        registry.register(stackB, sceneSessionID: "b")
+        registry.sceneDidActivate("a")
+        registry.sceneDidActivate("b")
+        XCTAssertEqual(registry.resolvedSceneSessionID(popupStackID: .shared), "b")
+
+        registry.sceneDidReceiveInteraction("a")
+        registry.insert(AnyPopup(ResolutionPopup()), popupStackID: .shared)
+        registry.sceneDidReceiveInteraction("b")
+        registry.insert(AnyPopup(ResolutionPopup()), popupStackID: .shared)
+
+        XCTAssertEqual(stackA.popups.count, 1)
+        XCTAssertEqual(stackB.popups.count, 1)
+        XCTAssertEqual(registry.resolvedSceneSessionID(popupStackID: .shared), "b")
+    }
+
+    func testExplicitSceneTargetsRecipientUntilNextInteraction() async {
+        let registry = PopupStackRegistry()
+        let stackA = PopupStack(id: .shared)
+        let stackB = PopupStack(id: .shared)
+        registry.register(stackA, sceneSessionID: "a")
+        registry.register(stackB, sceneSessionID: "b")
+        registry.sceneDidReceiveInteraction("a")
+        registry.setActiveSceneSessionID("b")
+        registry.sceneDidActivate("a")
+        registry.insert(AnyPopup(ResolutionPopup()), popupStackID: .shared)
+
+        XCTAssertTrue(stackA.popups.isEmpty)
+        XCTAssertEqual(stackB.popups.count, 1)
+        XCTAssertEqual(registry.resolvedSceneSessionID(popupStackID: .shared), "b")
+
+        registry.sceneDidReceiveInteraction("a")
+        XCTAssertEqual(registry.resolvedSceneSessionID(popupStackID: .shared), "a")
+    }
+
+    func testDismissByIDFindsPresentingSceneAfterWindowSwitch() async {
+        let registry = PopupStackRegistry()
+        let stackA = PopupStack(id: .shared)
+        let stackB = PopupStack(id: .shared)
+        registry.register(stackA, sceneSessionID: "a")
+        registry.register(stackB, sceneSessionID: "b")
+        registry.setActiveSceneSessionID("a")
+        registry.insert(AnyPopup(ResolutionPopup().setCustomID("in-a")), popupStackID: .shared)
+        registry.setActiveSceneSessionID("b")
+        registry.insert(AnyPopup(ResolutionPopup().setCustomID("in-b")), popupStackID: .shared)
+
+        let mutation = registry.removePopupAndAbove(customID: "in-a", popupStackID: .shared)
+
+        XCTAssertEqual(mutation.removed.map(\.customID), ["in-a"])
+        XCTAssertTrue(stackA.popups.isEmpty)
+        XCTAssertEqual(stackB.popups.map(\.customID), ["in-b"])
+    }
+
+    func testDismissLastFindsOnlyPopupAfterWindowSwitch() async {
+        let registry = PopupStackRegistry()
+        let stackA = PopupStack(id: .shared)
+        let stackB = PopupStack(id: .shared)
+        registry.register(stackA, sceneSessionID: "a")
+        registry.register(stackB, sceneSessionID: "b")
+        registry.setActiveSceneSessionID("a")
+        registry.insert(AnyPopup(ResolutionPopup()), popupStackID: .shared)
+        registry.setActiveSceneSessionID("b")
+
+        let mutation = registry.removeLast(popupStackID: .shared)
+
+        XCTAssertEqual(mutation.removed.count, 1)
+        XCTAssertTrue(stackA.popups.isEmpty)
+        XCTAssertTrue(stackB.popups.isEmpty)
+    }
+
     private func cleanup(stackID: PopupStackID, scenes: [String]) {
         PopupStackRegistry.shared.setActiveSceneSessionID(nil)
         for scene in scenes {

@@ -186,6 +186,9 @@ private struct PopupSceneAttachment: UIViewRepresentable {
         view.onWindowChange = { [weak view] in
             guard let view else { return }
             attach(from: view, coordinator: context.coordinator)
+            if let window = view.window {
+                PopupSceneInteractionRecognizer.observe(window)
+            }
         }
         return view
     }

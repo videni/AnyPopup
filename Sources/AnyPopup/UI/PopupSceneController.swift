@@ -58,6 +58,7 @@ public final class PopupSceneController {
         guard !hasStarted else { return }
         hasStarted = true
         PopupStackRegistry.shared.register(popupStack, sceneSessionID: sceneSessionID)
+        PopupSceneInteractionRecognizer.observe(window)
         observeSceneLifecycle()
         installRootView()
         keyboardObserver.window = window
@@ -242,7 +243,6 @@ final class PopupSceneControllerRegistry {
     }
 
     private var controllers: [Key: PopupSceneController] = [:]
-    private var activeSceneSessionID: String?
 
     func controller(
         windowScene: UIWindowScene,
@@ -266,7 +266,7 @@ final class PopupSceneControllerRegistry {
     }
 
     func resolve(popupStackID: PopupStackID) -> PopupSceneController? {
-        if let activeSceneSessionID {
+        if let activeSceneSessionID = PopupStackRegistry.shared.preferredSceneSessionID {
             return controllers[Key(
                 sceneSessionID: activeSceneSessionID,
                 popupStackID: popupStackID
@@ -278,21 +278,11 @@ final class PopupSceneControllerRegistry {
         return matches.count == 1 ? matches[0] : nil
     }
 
-    func setActiveSceneSessionID(_ sceneSessionID: String) {
-        activeSceneSessionID = sceneSessionID
-    }
-
-    func clearActiveSceneSessionID(_ sceneSessionID: String) {
-        guard activeSceneSessionID == sceneSessionID else { return }
-        activeSceneSessionID = nil
-    }
-
     func remove(sceneSessionID: String, popupStackID: PopupStackID) {
         controllers.removeValue(forKey: Key(
             sceneSessionID: sceneSessionID,
             popupStackID: popupStackID
         ))
-        clearActiveSceneSessionID(sceneSessionID)
     }
 }
 
@@ -329,12 +319,10 @@ private extension PopupSceneController {
     }
 
     func markSceneActive() {
-        PopupSceneControllerRegistry.shared.setActiveSceneSessionID(sceneSessionID)
-        PopupStackRegistry.shared.setActiveSceneSessionID(sceneSessionID)
+        PopupStackRegistry.shared.sceneDidActivate(sceneSessionID)
     }
 
     func markSceneInactive() {
-        PopupSceneControllerRegistry.shared.clearActiveSceneSessionID(sceneSessionID)
         PopupStackRegistry.shared.clearActiveSceneSessionID(sceneSessionID)
     }
 
@@ -429,6 +417,28 @@ private extension PopupSceneController {
                 ty: origin.y
             )
         )
+    }
+}
+
+/// 并排时每个场景各有键窗口，外观焦点还可能晚于按钮动作。只在注册窗口记录触摸开始。
+final class PopupSceneInteractionRecognizer: UIGestureRecognizer {
+    static func observe(_ window: UIWindow) {
+        guard window.gestureRecognizers?.contains(where: { $0 is PopupSceneInteractionRecognizer }) != true else {
+            return
+        }
+        let observer = PopupSceneInteractionRecognizer(target: nil, action: nil)
+        observer.cancelsTouchesInView = false
+        observer.delaysTouchesBegan = false
+        observer.delaysTouchesEnded = false
+        window.addGestureRecognizer(observer)
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let scene = (view as? UIWindow)?.windowScene {
+            PopupStackRegistry.shared.sceneDidReceiveInteraction(scene.session.persistentIdentifier)
+        }
+        // 从不识别手势，按钮、滚动和绘制继续收原触摸。
+        state = .failed
     }
 }
 #endif
