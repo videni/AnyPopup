@@ -70,6 +70,7 @@ public final class PopupStackRegistry {
     }
 
     private var stacks: [Key: PopupStack] = [:]
+    private var stackWaiters: [Key: [UUID: CheckedContinuation<Bool, Never>]] = [:]
     private var inlineOwners: [Key: UUID] = [:]
     private var activeSceneSessionID: String?
     private var explicitSceneSessionID: String?
@@ -103,6 +104,7 @@ public final class PopupStackRegistry {
             replaced.dismissalCoordinator.cancelAll()
         }
         lastResolutionError = nil
+        resumeStackWaiters(for: key, registered: true)
     }
 
     public func unregister(sceneSessionID: String, popupStackID: PopupStackID) {
@@ -115,10 +117,32 @@ public final class PopupStackRegistry {
             _ = applyRemoval(removed.removeAll())
             removed.dismissalCoordinator.cancelAll()
         }
+        resumeStackWaiters(for: Key(sceneSessionID: sceneSessionID, popupStackID: popupStackID), registered: false)
         if !stacks.keys.contains(where: { $0.sceneSessionID == sceneSessionID }) {
             clearActiveSceneSessionID(sceneSessionID)
             if lastInteractedSceneSessionID == sceneSessionID { lastInteractedSceneSessionID = nil }
         }
+    }
+
+    /// 等某个窗口的弹窗栈注册好。已注册立即返回 true；窗口把这个栈反注册或超时返回 false。
+    /// 用于窗口刚连上、界面还没挂好时就要弹窗的场景。
+    public func waitForStack(sceneSessionID: String, popupStackID: PopupStackID = .shared,
+                             timeout: Duration = .seconds(5)) async -> Bool {
+        let key = Key(sceneSessionID: sceneSessionID, popupStackID: popupStackID)
+        if stacks[key] != nil { return true }
+        let waiterID = UUID()
+        return await withCheckedContinuation { continuation in
+            stackWaiters[key, default: [:]][waiterID] = continuation
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: timeout)
+                self?.stackWaiters[key]?.removeValue(forKey: waiterID)?.resume(returning: false)
+            }
+        }
+    }
+
+    private func resumeStackWaiters(for key: Key, registered: Bool) {
+        guard let waiters = stackWaiters.removeValue(forKey: key) else { return }
+        waiters.values.forEach { $0.resume(returning: registered) }
     }
 
     /// 指定系统投递等操作的目标窗口。下一次窗口内操作会接管；传 nil 清空当前目标。

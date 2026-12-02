@@ -146,6 +146,28 @@ final class PopupSceneResolutionTests: XCTestCase {
         XCTAssertNil(registry.lastInteractedSceneSessionID)
     }
 
+    func testWaitForStackResumesWhenSceneRegistersStack() async {
+        let registry = PopupStackRegistry()
+        let waiting = Task { await registry.waitForStack(sceneSessionID: "a") }
+        await Task.yield()
+        registry.register(PopupStack(id: .shared), sceneSessionID: "a")
+        let registered = await waiting.value
+        XCTAssertTrue(registered)
+        let alreadyRegistered = await registry.waitForStack(sceneSessionID: "a")
+        XCTAssertTrue(alreadyRegistered)
+    }
+
+    func testWaitForStackReturnsFalseWhenSceneGoesAwayOrTimesOut() async {
+        let registry = PopupStackRegistry()
+        let gone = Task { await registry.waitForStack(sceneSessionID: "a") }
+        await Task.yield()
+        registry.unregister(sceneSessionID: "a", popupStackID: .shared)
+        let goneResult = await gone.value
+        XCTAssertFalse(goneResult)
+        let timedOut = await registry.waitForStack(sceneSessionID: "b", timeout: .milliseconds(10))
+        XCTAssertFalse(timedOut)
+    }
+
     func testDismissByIDFindsPresentingSceneAfterWindowSwitch() async {
         let registry = PopupStackRegistry()
         let stackA = PopupStack(id: .shared)
