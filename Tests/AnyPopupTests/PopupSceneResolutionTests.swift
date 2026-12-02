@@ -125,6 +125,27 @@ final class PopupSceneResolutionTests: XCTestCase {
         XCTAssertEqual(registry.resolvedSceneSessionID(popupStackID: .shared), "a")
     }
 
+    func testLastInteractionSurvivesSceneActivationAndClearsOnUnregister() async {
+        let registry = PopupStackRegistry()
+        registry.register(PopupStack(id: .shared), sceneSessionID: "a")
+        registry.register(PopupStack(id: .shared), sceneSessionID: "b")
+        registry.sceneDidActivate("b")
+        XCTAssertNil(registry.lastInteractedSceneSessionID)
+
+        registry.sceneDidReceiveInteraction("b")
+        XCTAssertEqual(registry.lastInteractedSceneSessionID, "b")
+
+        registry.clearActiveSceneSessionID("b")
+        registry.sceneDidActivate("a")
+        registry.setActiveSceneSessionID("a")
+        XCTAssertEqual(registry.lastInteractedSceneSessionID, "b")
+
+        registry.unregister(sceneSessionID: "a", popupStackID: .shared)
+        XCTAssertEqual(registry.lastInteractedSceneSessionID, "b")
+        registry.unregister(sceneSessionID: "b", popupStackID: .shared)
+        XCTAssertNil(registry.lastInteractedSceneSessionID)
+    }
+
     func testDismissByIDFindsPresentingSceneAfterWindowSwitch() async {
         let registry = PopupStackRegistry()
         let stackA = PopupStack(id: .shared)
