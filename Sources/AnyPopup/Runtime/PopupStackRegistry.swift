@@ -61,6 +61,9 @@ public final class PopupStackRegistry {
 
     public private(set) var lastResolutionError: PopupStackResolutionError?
 
+    /// 最后收到用户触摸的窗口。系统激活或挂起窗口时保留，窗口反注册时清除。
+    public private(set) var lastInteractedSceneSessionID: String?
+
     struct Key: Hashable {
         let sceneSessionID: String
         let popupStackID: PopupStackID
@@ -114,6 +117,7 @@ public final class PopupStackRegistry {
         }
         if !stacks.keys.contains(where: { $0.sceneSessionID == sceneSessionID }) {
             clearActiveSceneSessionID(sceneSessionID)
+            if lastInteractedSceneSessionID == sceneSessionID { lastInteractedSceneSessionID = nil }
         }
     }
 
@@ -129,6 +133,7 @@ public final class PopupStackRegistry {
 
     func sceneDidReceiveInteraction(_ sceneSessionID: String) {
         guard stacks.keys.contains(where: { $0.sceneSessionID == sceneSessionID }) else { return }
+        lastInteractedSceneSessionID = sceneSessionID
         explicitSceneSessionID = nil
         activeSceneSessionID = sceneSessionID
     }
